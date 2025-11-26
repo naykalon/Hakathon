@@ -1,0 +1,311 @@
+import pygame 
+from random import randrange
+
+# Constants
+SCREEN_WIDTH = 600
+SCREEN_HEIGHT = 600
+GRID = 20
+FPS = 10
+
+# Colors
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+RED = (255, 0, 0)
+YELLOW = (255, 255, 0)
+
+# Paths
+FONT = 'font/raster-forge-font/RasterForgeRegular-JpBgm.ttf'
+IMG_HEAD = 'graphics/Head.png'
+IMG_BODY = 'graphics/Body.png'
+IMG_TAIL = 'graphics/Tail.png'
+IMG_FOOD = 'graphics/Rabbit(food).png'
+IMG_OBSTACLE = 'graphics/Tree.png'
+IMG_BG_GAMEPLAY = 'graphics/gameplay_background.jpg'
+IMG_BG_MENU = 'graphics/menu_background.png'
+
+MUSIC_BG = 'audio/music.mp3'
+SOUND_EAT = 'audio/Eat_sound.ogg'
+
+class Snake:
+    def __init__(self, head_img, body_img, tail_img):
+        self.positions = [[100, 100], [80, 100], [60, 100]]
+        self.direction = [GRID, 0]
+        self.head_img = head_img
+        self.body_img = body_img
+        self.tail_img = tail_img
+    
+    def reset(self):
+        self.positions = [[100, 100], [80, 100], [60, 100]]
+        self.direction = [GRID, 0]
+    
+    def set_direction(self, new_dir):
+    # Prevent reversing directly into itself
+        if (self.direction[0] + new_dir[0] != 0) and (self.direction[1] + new_dir[1] != 0):
+            self.direction = new_dir
+
+
+    def move(self):
+        head = self.positions[0]
+        new_head = [head[0] + self.direction[0], head[1] +self.direction[1]]
+        self.positions.insert(0, new_head)
+
+    def shrink(self):
+        self.positions.pop()
+
+    def wall_collision(self):
+        x, y = self.positions[0]
+        return x < 0 or x>= SCREEN_WIDTH or y < 0 or y >= SCREEN_HEIGHT
+
+    def self_collision(self):
+        head = self.positions[0]
+        return head in self.positions[1:]
+    
+    def draw(self, screen):
+        for i, pos in enumerate(self.positions):
+            if i == 0: # Head
+                head, bfr_head = self.positions[0], self.positions[1]
+                dx = bfr_head[0] - head[0]
+                dy = bfr_head[1] - head[1]
+                img = self.head_img
+                if dx > 0:  img = pygame.transform.rotate(self.head_img, 180)
+                if dy < 0:  img = pygame.transform.rotate(self.head_img, -90)
+                if dy > 0:  img = pygame.transform.rotate(self.head_img, 90)
+                screen.blit(img, pos)
+            elif i == len(self.positions) - 1:  # tail
+                tail, bfr_tail = self.positions[-1], self.positions[-2]
+                dx = bfr_tail[0] - tail[0]
+                dy = bfr_tail[1] - tail[1]
+                img = self.tail_img
+                if dx < 0:  img = pygame.transform.rotate(self.tail_img, 180)
+                if dy < 0:  img = pygame.transform.rotate(self.tail_img, 90)
+                if dy > 0:  img = pygame.transform.rotate(self.tail_img, -90)
+                screen.blit(img, pos)
+            else:
+                screen.blit(self.body_img, pos)
+
+class Food:
+    def __init__(self, img):
+        self.img = img
+        self.pos = [400, 300]  # initial position
+
+    def respawn(self, blocked_cells):
+        while True:
+            candidate = [randrange(0, SCREEN_WIDTH, GRID), randrange(0, SCREEN_HEIGHT, GRID)]
+            if candidate not in blocked_cells:
+                self.pos = candidate
+                return
+            
+    def draw(self, screen):
+        screen.blit(self.img, self.pos)
+
+class Obstacle:
+    def __init__(self, img):
+        self.img = img
+        self.positions = []
+
+    def spawn(self, count, blocked_cells):
+        self.positions = []
+        while len(self.positions) < count:
+            candidate = [randrange(0, SCREEN_WIDTH, GRID), randrange(0, SCREEN_HEIGHT, GRID)]
+            if candidate not in blocked_cells and candidate not in self.positions:
+                self.positions.append(candidate)
+
+    def draw(self, screen):
+        for pos in self.positions:
+            screen.blit(self.img, pos)
+
+def render_text_with_shadow(font, text, color_main, color_shadow, pos_main, pos_shadow, screen):
+    shadow_surf = font.render(text, False, color_shadow)
+    main_surf = font.render(text, False, color_main)
+    screen.blit(shadow_surf, pos_shadow)
+    screen.blit(main_surf, pos_main)
+    return main_surf  # so you can get size if needed
+
+def draw_center_box(screen, width, height, color=(0,0,0), alpha=180):
+    box = pygame.Surface((width, height))
+    box.set_alpha(alpha)
+    box.fill(color)
+    x = (SCREEN_WIDTH - width) // 2
+    y = (SCREEN_HEIGHT - height) // 2
+    screen.blit(box, (x, y))
+    return pygame.Rect(x, y, width, height)
+
+class Game:
+    def __init__(self, screen, font, assets, sounds):
+        self.screen = screen
+        self.font = font
+        self.clock = pygame.time.Clock()
+        self.running = True
+        self.active = False
+        self.score = 0
+        self.death_reason = '' # 'wall' or 'self'
+
+        # Assets
+        self.bg_gameplay = assets['bg_gameplay'] 
+        self.bg_menu = assets['bg_menu']
+
+        # Entities
+        self.snake = Snake(assets['head'], assets['body'], assets['tail'])
+        self.food = Food(assets['food'])
+        self.obstacles = Obstacle(assets['obstacle'])
+
+        # Sounds
+        self.eat_sound = sounds['eat']
+        pygame.mixer.music.load(sounds['music'])
+        pygame.mixer.music.set_volume(0.6)
+        pygame.mixer.music.play(-1)
+
+    def start(self):
+        self.snake.reset()
+        self.food.pos = [400, 300]
+        self.score = 0
+        self.active = True
+        self.death_reason = ''
+        self.obstacles.spawn(randrange(5,9), self.snake.positions +[self.food.pos])
+        
+    def handle_input(self):
+        key = pygame.key.get_pressed()
+        if key[pygame.K_w] and self.snake.direction[1] == 0:
+            self.snake.set_direction([0, -GRID])
+        if key[pygame.K_s] and self.snake.direction[1] == 0:
+            self.snake.set_direction([0, GRID])
+        if key[pygame.K_a] and self.snake.direction[0] == 0:
+            self.snake.set_direction([-GRID, 0])
+        if key[pygame.K_d] and self.snake.direction[0] == 0:
+            self.snake.set_direction([GRID, 0])
+
+    def update(self):
+        self.snake.move()
+
+        # Collisions
+        if self.snake.wall_collision():
+            self.active = False
+            self.death_reason = 'wall'
+            return
+        if self.snake.self_collision():
+            self.active = False
+            self.death_reason = 'self'
+            return
+        if self.snake.positions[0] in self.obstacles.positions:
+            self.active = False
+            self.death_reason = 'obstacle'
+            return
+        
+        if self.snake.positions[0] == self.food.pos:
+            self.score += 1
+            blocked = self.snake.positions + self.obstacles.positions
+            self.food.respawn(blocked)
+            self.eat_sound.play()
+        else:
+            self.snake.shrink()
+
+    def draw_gameplay(self):
+        self.screen.blit(self.bg_gameplay, (0, 0))
+        self.obstacles.draw(self.screen)
+        self.snake.draw(self.screen)
+        self.food.draw(self.screen)
+
+        render_text_with_shadow(
+            self.font, f"Score: {self.score}",
+            WHITE, BLACK,
+            (10, 10), (12, 12),
+            self.screen
+        )
+
+    def draw_start_menu(self):
+        self.screen.blit(self.bg_menu, (0, 0))
+        box = draw_center_box(self.screen, 420, 200, BLACK, 180)
+        title = self.font.render('Press SPACE to start', False, WHITE)
+        commands = self.font.render('Commands: W/A/S/D', False, YELLOW)
+        title_rect = title.get_rect(center=(box.centerx, box.centery - 30))
+        commands_rect = commands.get_rect(center=(box.centerx, box.centery + 20))
+        self.screen.blit(self.font.render("Press SPACE to start", False, BLACK), (title_rect.x + 2, title_rect.y + 2))
+        self.screen.blit(title, title_rect)
+        self.screen.blit(self.font.render("Commands: W/A/S/D", False, BLACK), (commands_rect.x + 2, commands_rect.y + 2))
+        self.screen.blit(commands, commands_rect)
+
+    def draw_game_over(self):
+        self.screen.blit(self.bg_menu, (0, 0))
+        box = draw_center_box(self.screen, 480, 240, BLACK, 190)
+
+        # Message by cause
+        msg = "GAME OVER - You hit the wall!" if self.death_reason == "wall" else "GAME OVER - You ate yourself!" if self.death_reason == 'self' else "GAME OVER - You hit a tree!"
+        score_msg = f"Final Score: {self.score}"
+        restart_msg = "Press SPACE to restart"
+
+        msg_surf = self.font.render(msg, False, RED)
+        score_surf = self.font.render(score_msg, False, YELLOW)
+        restart_surf = self.font.render(restart_msg, False, WHITE)
+
+        msg_rect = msg_surf.get_rect(center=(box.centerx, box.centery - 50))
+        score_rect = score_surf.get_rect(center=(box.centerx, box.centery))
+        restart_rect = restart_surf.get_rect(center=(box.centerx, box.centery + 50))
+
+        self.screen.blit(self.font.render(msg, False, BLACK), (msg_rect.x + 2, msg_rect.y + 2))
+        self.screen.blit(msg_surf, msg_rect)
+        self.screen.blit(self.font.render(score_msg, False, BLACK), (score_rect.x + 2, score_rect.y + 2))
+        self.screen.blit(score_surf, score_rect)
+        self.screen.blit(self.font.render(restart_msg, False, BLACK), (restart_rect.x + 2, restart_rect.y + 2))
+        self.screen.blit(restart_surf, restart_rect)
+
+    def run_frame(self):
+        # Event loop separated from logic
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.running = False
+            if not self.active and event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
+                # Start or restart
+                self.start()
+
+        if self.active:
+            self.handle_input()
+            self.update()
+            self.draw_gameplay()
+        else:
+            if self.score == 0 and self.death_reason == '':
+                self.draw_start_menu()
+            else:
+                self.draw_game_over()
+
+        pygame.display.update()
+        self.clock.tick(FPS)
+
+def load_assets():
+    # Load images
+    head = pygame.image.load(IMG_HEAD).convert_alpha()
+    body = pygame.image.load(IMG_BODY).convert_alpha()
+    tail = pygame.image.load(IMG_TAIL).convert_alpha()
+    food = pygame.image.load(IMG_FOOD).convert_alpha()
+    obstacle = pygame.image.load(IMG_OBSTACLE).convert_alpha()
+    bg_gameplay = pygame.image.load(IMG_BG_GAMEPLAY).convert_alpha()
+    bg_menu = pygame.image.load(IMG_BG_MENU).convert_alpha()
+    return {
+        'head': head, 'body': body, 'tail': tail,
+        'food': food, 'obstacle':obstacle, 'bg_gameplay': bg_gameplay, 'bg_menu': bg_menu
+    }
+
+def load_sounds():
+    pygame.mixer.init()
+    eat = pygame.mixer.Sound(SOUND_EAT)
+    return {
+        'music': MUSIC_BG,
+        'eat': eat
+    }
+
+def main():
+    pygame.init()
+    pygame.display.set_caption('Snake Game')
+    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+    font = pygame.font.Font(FONT, 30)
+    
+    assets = load_assets()
+    sounds = load_sounds()
+    game = Game(screen, font, assets, sounds)
+
+    # Main loop
+    while game.running:
+        game.run_frame()
+
+    pygame.quit()
+
+main()
